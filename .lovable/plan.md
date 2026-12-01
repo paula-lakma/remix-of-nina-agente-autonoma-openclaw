@@ -1,61 +1,123 @@
-# Vânia Martins: diagnóstico (só leitura)
+# Auditoria: Nina e códigos de rastreio (somente leitura)
 
-Nada foi alterado: não mexi em código nem no banco, não reatribuí nada e não enviei nenhuma mensagem.
+Nada foi alterado: nenhum código, banco, função publicada ou mensagem enviada. As frases abaixo foram simuladas contra a regra atual, sem gravar nada.
 
-## 1. Conversa
-- conversation_id: `f7f4d8a9-9244-4fb9-a2b9-a941448906b3`
-- contact_id: `5a7c0053-6645-474d-afc6-cb98b1a18acf` (telefone 558586139731, sem o 9)
-- Existe um segundo contato com o mesmo número, agora com o 9: JOSI `2b42d2bc…`, telefone 5585986139731, conversa `6911faa0…`. Ele foi criado 7 s antes pelo envio de rastreio do pedido #32610. Fica só como observação, não é a causa.
-- Estado atual: status `nina`, responsável vazio, Nina ativa (`ai_paused=false`), sem atendimento humano pedido (`human_takeover_required=false`), sem `handoff_type` nem `handoff_reason`, atendimento não finalizado.
-- **Nenhum evento de encaminhamento** foi gravado nessa conversa.
+## 1. Comportamento atual
 
-## 2. Por que ficou "Não atribuído"
-O encaminhamento **nunca foi disparado**. A equipe não chegou a ser consultada (`pick_dermo_assignee` não rodou).
-Sequência em 15/10 (horário de Brasília):
-- 21:18 a cliente pede "protocolo de clareamento íntimo… e facial… estrias". Isso é pedido de protocolo, não de uma pessoa. Pela regra, a Nina responde sozinha.
-- 21:19 a Nina pergunta: "Posso encaminhar você para ela [dermoconsultora]?"
-- 21:19 a cliente responde "Sim".
-- 21:20 a Nina escreve "Vou encaminhar você agora para nossa dermoconsultora…", mas **sem o marcador de encaminhamento**.
+Antes de a Nina "pensar", o servidor classifica a mensagem do cliente. Qualquer assunto de logística é encaminhado direto para a Letícia, com a frase fixa "Encaminhei sua solicitação para o time responsável. A Leticia vai continuar o atendimento por aqui." A Nina é pausada e a IA nem é consultada.
 
-Na regra de encaminhamento (`resolveHandoffDecision`, em `_shared/handoff.ts`):
-- "Sim" não indica destino nenhum. A confirmação só vale quando a própria mensagem atual traz um destino.
-- O histórico só pode decidir o destino para logística/financeiro ou para Paula e Carla, **nunca para dermo**.
-- A rede de segurança "a Nina prometeu" existe **só para a Letícia**.
+Resultado da simulação com a regra de hoje:
 
-Resultado: a promessa ficou sem ação. Desde então a Nina repetiu três vezes que a dermoconsultora entraria em contato. A última foi hoje, às 07:10.
+| Mensagem do cliente | Hoje |
+|---|---|
+| `AA123456789BR` | Letícia (`tracking_help`) |
+| "onde vejo esse código AA123456789BR?" | Letícia (`tracking_help`) |
+| "consegue rastrear pra mim?" + código | Letícia (`tracking_help`) |
+| "onde rastreio esse código?" / "consegue ver esse rastreio?" | Letícia (`tracking_help`) |
+| "como acompanho meu pedido?" | Letícia (`order_financial_question`) |
+| "onde está meu pedido?" | Letícia (`where_is_my_order`) |
+| "meu rastreio está atrasado" | Letícia (`tracking_help`) |
+| "o rastreio não atualiza há vários dias" | Letícia (`tracking_no_update`) |
+| "consta entregue e não recebi" | Letícia (`order_financial_question`) |
+| "meu pedido voltou" / "deu problema na entrega" / "quero falar com alguém sobre meu pedido" | Letícia |
+| "transportadora não encontrou meu endereço" | Letícia (`carrier_question`) |
+| "código não funciona" / "meu código não funciona" | **nada detectado** — vai para a IA responder livremente |
+| "obrigada" logo depois de um código | Letícia (herda o código da mensagem anterior) |
 
-## 3. Equipe
-Ativas hoje: Duda `69d0a53a…`, Barbara `652c1dcc…`, Talia `8b104801…` (peso 1), Laura `dcf6c6ed…` (função sênior). Todas com peso 1. Mylena e Cris estão desativadas e não aparecem entre as elegíveis. Como a escolha não chegou a rodar, nenhuma delas foi avaliada nesse caso.
+Volume já registrado: 39 conversas encaminhadas como `tracking_help`, 13 como `carrier_question`, 9 como `where_is_my_order`.
 
-## 4. Classificação
-O pedido é **normal** (protocolo estético, sem sinal clínico sensível). Deveria ter ido para quem tem menos atendimentos, sem prioridade para a Laura. Com todas sem atendimentos ativos, o desempate vai para quem recebeu caso há mais tempo. Pela nova regra, a mais provável seria a Duda (nunca recebeu nenhum), mas isso não foi simulado.
+## 2. Arquivos e funções envolvidos
 
-## 5. Erro do envio manual
-- Duas tentativas hoje, às 08:39:08 e 08:39:46 (Brasília), pelo Chat completo (`api.sendMessage` no navegador).
-- A mensagem foi gravada nas duas vezes (`40e78e0e…` e `c64d32f1…`) e as duas estão paradas em `processing`.
-- **Nenhum item entrou na fila de envio**, então nada chegou à Meta.
-- Causa exata: a fila de envio só aceita gravação pelo servidor. A única regra de acesso existente é `service_role_all_send_queue`, e o navegador conectado é recusado ("new row violates row-level security policy for table send_queue"). A tela mostra isso só como "Erro ao enviar mensagem".
-- Pelo histórico, nenhuma resposta humana pelo Chat completo entrou na fila por esse caminho. Já havia mensagens presas assim em 21/08 (3), 01/09 (3) e 03/09 (1).
+- `supabase/functions/_shared/handoff.ts`
+  - `LOGISTICS_REASON_MATRIX` — a linha `tracking_help` casa a palavra "rastreio/rastrear" **ou** um código no formato Correios (2 letras + 9 dígitos + 2 letras). É o único detector de código de rastreio.
+  - `detectHandoffTarget` / `detectHandoffTargetFromHistory` — classificação e herança de contexto em respostas curtas.
+  - `resolveHandoffDecision`, `isLeticiaPromise`, `leticiaTargetFromHistory` — rede de segurança da promessa.
+  - `TRACKING_HANDOFF_PROMPT` — instrução anexada à Nina: "dúvida genérica de rastreio -> tracking_help" e "como acompanho meu pedido -> where_is_my_order".
+- `supabase/functions/nina-orchestrator/index.ts` — bloco do encaminhamento determinístico (antes da IA) e garantia promessa → encaminhamento.
+- `supabase/functions/nina-reply/index.ts` — reaplica `resolveHandoffDecision` na resposta que volta da IA.
+- `supabase/functions/_shared/shopify.ts` — `resolveCarrier` (Correios/Jadlog/indeterminado), já usada nos avisos automáticos de envio.
+- Testes atuais que fixam a regra antiga: `src/__tests__/leticia-promise-handoff.test.ts` (bloco "código de rastreio sozinho -> Leticia") e `handoff-classification-matrix.test.ts`.
 
-## 6. Janela de 24h
-Último contato da cliente: hoje às 07:10. A janela vai até 17/10 às 07:10, e o texto livre fica liberado até 07:05. A tela está certa. A trava do banco **aprovou** a gravação das mensagens (se a janela estivesse fechada, elas teriam sido recusadas). **Não foi a janela.** Não consegui rodar `whatsapp_freeform_window` daqui (sem permissão), mas a trava que aceitou a gravação usa exatamente essa regra.
+## 3. Por que um código gera encaminhamento ou resposta incorreta
 
-## 7. Permissão ou responsável
-O envio **não** falhou por falta de responsável, Nina ativa, conversa pausada ou sessão. Nenhuma checagem barra isso. Falhou só porque o navegador não tem permissão para gravar na fila de envio.
+- **Encaminhamento desnecessário:** foi a regra pedida no Passo A (código sozinho → `tracking_help`). Ela não distingue "quero consultar" de "tenho um problema".
+- **Impressão de que alguém vai consultar:** a frase fixa promete que a Letícia continua o atendimento, mesmo quando o cliente só queria saber onde acompanhar.
+- **Risco de resposta inventada:** não vem das instruções — o texto de instruções da Nina (19.588 caracteres) não cita rastreio, transportadora, Correios nem Jadlog, e não diz que ela consegue rastrear. O risco está nos casos que escapam do detector (ex.: "código não funciona", ou um código Jadlog de 9 dígitos), que vão para a IA sem nenhuma orientação sobre rastreio.
+- **Herança de contexto:** um "obrigada" depois do código encaminha para a Letícia, porque o código anterior é reaproveitado.
 
-## 8. Mudança recente na equipe
-**Não causou regressão.** A regra de escolha nem foi chamada. A falha é anterior e independente da troca de equipe.
+## 4. Ponto mínimo a alterar
 
-## 9. Outras conversas
-Busquei conversas desde 14/10 sem responsável em que a Nina prometeu dermoconsultora: **só a da Vânia** (`f7f4d8a9…`). Não há outros eventos de encaminhamento para dermo sem responsável no período.
+Dois arquivos, sem migration e sem mexer no banco:
 
-## 10. Correção mínima recomendada (aguarda aprovação)
-A. Encaminhamento: quando a Nina perguntar "posso encaminhar para a dermoconsultora?" e a cliente confirmar ("sim", "pode", "quero"), ou quando a Nina prometer dermoconsultora sem o marcador, aplicar o encaminhamento normal **antes** de enviar a resposta (`dermoconsultora_request`, mesma lógica de escolha). É o mesmo padrão já usado para a Letícia.
-   - Arquivos: `supabase/functions/_shared/handoff.ts` (`resolveHandoffDecision` + detector de promessa ou confirmação de dermo), e conferir se `nina-reply` e `nina-orchestrator` usam essa decisão. Testes novos ao lado dos existentes.
-B. Envio manual: tirar do navegador a gravação na fila de envio. O Chat completo passaria a enviar por uma função do servidor que confere a sessão e o papel (admin/manager/equipe), grava a mensagem e a fila e aciona o envio. A trava da janela de 24h continua no banco.
-   - Arquivos: `src/services/api.ts` (`sendMessage`) e uma função nova ou existente no servidor. Sem abrir a fila de envio para o navegador.
-C. Mostrar na tela o erro real em vez do genérico (`useConversations.ts`).
-D. Depois de aprovado: encaminhar a Vânia pelo fluxo oficial, uma única vez, e decidir o que fazer com as 2 mensagens dela e as 7 antigas presas em `processing`.
+1. `_shared/handoff.ts` — nova função pura que reconhece "consulta simples de rastreio"; ajuste em `detectHandoffTarget`/`detectHandoffTargetFromHistory` para que essa consulta não vire encaminhamento nem seja herdada por uma resposta curta; ampliação dos sinais de problema; atualização do texto `TRACKING_HANDOFF_PROMPT`.
+2. `nina-orchestrator/index.ts` — antes do bloco de encaminhamento, se for consulta simples: enviar a orientação com texto fixo, marcar a mensagem como processada e encerrar. Sem IA, sem pausar a Nina, sem acesso para a Letícia.
 
-## 11. Confirmação
-Somente leitura. Nenhuma alteração, nenhum envio e nenhuma publicação.
+`nina-reply` não precisa mudar: a consulta simples é respondida antes de a IA ser acionada, e a rede de segurança da promessa continua igual.
+
+Texto fixo (em vez de gerado pela IA) é o que garante que nenhum status, cidade ou previsão seja inventado.
+
+## 5. Como separar consulta simples de problema logístico
+
+**Consulta simples** = a mensagem tem um código de rastreio (mesmo formato já usado hoje) ou pergunta como/onde rastrear ou acompanhar, **e não tem nenhum sinal de problema**, nem assunto da Paula ou da Carla.
+
+**Sinais de problema** (qualquer um mantém o encaminhamento à Letícia): atrasado/demorando; não atualiza/parado/sem atualização; não chegou/não recebi/não entregaram; consta entregue; voltou/devolvido; endereço não encontrado; código ou link não funciona/inválido/erro/não encontrado; "problema"; pedido de falar com alguém/atendente.
+
+Decisões que proponho (ajuste se discordar):
+
+- "como acompanho meu pedido?" passa a ser consulta simples (você listou no grupo A).
+- "onde está meu pedido?" **com** código → consulta simples. **Sem** código → continua indo para a Letícia, como hoje.
+- "código não funciona" (hoje não detectado) passa a ir para a Letícia como `tracking_code_invalid`.
+- Depois de uma consulta simples, "obrigada"/"sim" não encaminha mais para a Letícia.
+- Formato de código reconhecido continua só o dos Correios; nenhum formato novo.
+
+Respostas fixas:
+
+- Sem transportadora conhecida: "Esse é o seu código de rastreio. Para acompanhar a atualização da entrega, é só inserir esse código diretamente no site da transportadora responsável pelo envio."
+- Com transportadora conhecida: mesma frase terminando em "no site dos Correios" / "no site da Jadlog".
+- Pergunta sem código: orientação equivalente, sem citar código.
+
+### Transportadora
+
+Existe informação confiável: os registros de envio já guardam o código normalizado com a transportadora (1.251 + 313 Correios, 1.012 Jadlog; o restante vem como "Frenet", "Other", "Outra", "UPS" ou indeterminado). Proposta: citar a transportadora **somente** quando o código enviado pelo cliente existir nesses registros e a transportadora resolvida for Correios ou Jadlog. Em qualquer outro caso (código desconhecido, "Other", "Frenet", falha na consulta), usar o texto genérico. Nada é deduzido só pelo formato do código.
+
+## 6. Impacto na regra da Letícia
+
+- Todos os casos do grupo B continuam indo para a Letícia, com os mesmos motivos.
+- Precedência Paula/Carla inalterada.
+- Rede de segurança da promessa (`agent_promise`) inalterada.
+- Lista "Exceções Letícia", prioridade CRÍTICO/ALTO, janela de 24h e modelo de retomada: sem mudança.
+- Muda de propósito a regra do Passo A: código sozinho deixa de encaminhar. As conversas já encaminhadas não são tocadas.
+- Efeito esperado: menos conversas simples na fila da Letícia.
+
+## 7. Testes
+
+Novo arquivo `src/__tests__/tracking-simple-lookup.test.ts`:
+
+1. `AA123456789BR` → orientação, sem encaminhamento.
+2. "onde vejo esse código AA123456789BR?" → orientação.
+3. "consegue rastrear pra mim?" + código → orientação.
+4. código com Correios/Jadlog conhecido → cita a transportadora certa.
+5. código desconhecido, ou registrado como "Other"/"Frenet", ou consulta com erro → texto genérico.
+6. "meu rastreio está atrasado" → Letícia.
+7. "consta entregue e não recebi" → Letícia.
+8. "código não funciona" → Letícia.
+9. consulta simples → nenhum acesso concedido à Letícia, Nina não pausada.
+10. as respostas fixas não contêm status, cidade, previsão nem "consultei/verifiquei/vou consultar".
+11. "obrigada" depois de consulta simples → sem encaminhamento.
+12. demais frases do grupo B (voltou, endereço não encontrado, problema na entrega, falar com alguém, não atualiza) → Letícia.
+
+Atualizar o bloco antigo de `leticia-promise-handoff.test.ts` (código sozinho → Letícia) e a linha correspondente em `handoff-classification-matrix.test.ts`. Rodar a suíte completa e a checagem de tipos.
+
+## 8. Build mínimo recomendado
+
+1. `handoff.ts`: função de consulta simples, sinais de problema, ajuste da herança de contexto, novo texto de instrução.
+2. `nina-orchestrator/index.ts`: resposta fixa antes do encaminhamento + busca da transportadora nos registros de envio.
+3. Testes acima.
+4. Publicar somente `nina-orchestrator` e `nina-reply` (este último só por compartilhar o arquivo de regras).
+5. Atualizar a regra correspondente nas notas técnicas do projeto.
+
+Sem migration, sem alteração de dados, sem mensagem real de teste.
+
+## 9. Confirmação
+
+Nada foi alterado nesta auditoria. Aguardando sua aprovação para o Build.
