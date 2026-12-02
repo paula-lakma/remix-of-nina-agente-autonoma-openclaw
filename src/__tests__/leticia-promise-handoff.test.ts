@@ -9,8 +9,11 @@ import {
 
 const L = (reason: string) => ({ reason, destination: "financeiro" });
 
-describe("A) código de rastreio sozinho -> Leticia", () => {
+describe("A) código de rastreio sozinho -> consulta simples, NÃO encaminha", () => {
   it.each(["AP556727915BR", "Ap521128522br", " AP526237952BR ", "o código é AP509553699BR"])("%s", (t) => {
+    expect(detectHandoffTarget(t)).toBeNull();
+  });
+  it.each(["AP556727915BR não chegou", "AP556727915BR está atrasado"])("com problema -> Leticia: %s", (t) => {
     expect(detectHandoffTarget(t)).toEqual(L("tracking_help"));
   });
   it.each(["ABC123", "AP55672791BR", "AP5567279150BR", "X1234567890YZ1", "12345678901", "promo10off"])("não é rastreio: %s", (t) => {
@@ -116,12 +119,19 @@ describe("N) 4 casos históricos (simulação, nada é gravado)", () => {
     ["93e105bf", "Ap521128522br", "Olá, Cliente! Vou encaminhar seu atendimento para a Leticia, que vai verificar as informações do seu pedido e ajudar com o rastreio.", "tracking_help"],
     ["a03a8d51", "AP526237952BR", "Cliente, vou encaminhar seu atendimento para a Leticia, que vai verificar as informações do seu pedido com esse código de rastreio.", "tracking_help"],
   ] as const;
-  it.each(cases)("%s -> Leticia já pela mensagem do cliente", (_id, user, nina, reason) => {
-    // Antes da Nina responder (orquestrador): detecção determinística.
-    expect(detectHandoffTargetFromHistory(user, [])).toEqual(L(reason));
-    // No retorno da Nina (nina-reply): decisão final + promessa reconhecida.
-    expect(resolveHandoffDecision({ agentContent: nina, currentUserText: user, history: [] }).target).toEqual(L(reason));
+  it.each(cases)("%s -> promessa da Nina sempre chega à Leticia", (_id, user, nina, reason) => {
+    const d = resolveHandoffDecision({ agentContent: nina, currentUserText: user, history: [] });
     expect(isLeticiaPromise(nina)).toBe(true);
+    if (reason === "tracking_help") {
+      // Código sozinho deixou de encaminhar pela mensagem do cliente; a rede de
+      // segurança da promessa continua garantindo o acesso da Leticia.
+      expect(detectHandoffTargetFromHistory(user, [])).toBeNull();
+      expect(d.target?.destination).toBe("financeiro");
+      expect(d.source).toBe("agent_promise");
+    } else {
+      expect(detectHandoffTargetFromHistory(user, [])).toEqual(L(reason));
+      expect(d.target).toEqual(L(reason));
+    }
   });
 });
 

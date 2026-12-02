@@ -12,6 +12,8 @@
  * A conta master paula@lakma.com.br NUNCA é destino operacional.
  */
 
+import { resolveCarrier } from "./shopify.ts";
+
 // deno-lint-ignore no-explicit-any
 type Admin = any;
 
@@ -119,7 +121,7 @@ export type HandoffReason = keyof typeof REASON_DESTINATIONS;
 export const TRACKING_HANDOFF_PROMPT = `
 <tracking_handoff>
 Qualquer assunto pós-compra do cliente — o pedido dele, financeiro, entrega, frete, prazo, envio, postagem, despacho, transportadora, rastreio ou logística — deve ser encaminhado imediatamente para a Leticia, sem perguntar novamente se o cliente deseja o encaminhamento e sem exigir que ele especifique antes se é rastreio, atraso ou entrega. Frases como "quero saber do meu pedido", "dúvida sobre meu pedido", "meus produtos ainda não chegaram" ou "cadê meu pedido" já bastam. Intenção de compra ("quero fazer um pedido", "quero comprar", "quais produtos vocês têm") NÃO é pós-compra e continua com você. Use exatamente um motivo estruturado aprovado:
-- pedido atrasado, não chegou, não recebido, "onde está meu pedido" ou "como acompanho meu pedido" -> where_is_my_order
+- pedido atrasado, não chegou, não recebido ou "onde está meu pedido" -> where_is_my_order
 - rastreio parado ou sem atualização -> tracking_no_update
 - código de rastreio não recebido -> tracking_not_received
 - código de rastreio inválido -> tracking_code_invalid
@@ -127,6 +129,7 @@ Qualquer assunto pós-compra do cliente — o pedido dele, financeiro, entrega, 
 - pedido enviado/postado/despachado ou dúvida sobre postagem e despacho -> shipped_no_info
 - dúvida sobre transportadora, Correios, Jadlog ou Sedex -> carrier_question
 - dúvida genérica de rastreio -> tracking_help
+- EXCEÇÃO (consulta simples, NÃO encaminhar): o cliente só envia o código de rastreio ou só pergunta como/onde rastrear ou acompanhar, sem relatar problema. Oriente a inserir o código diretamente no site da transportadora responsável pelo envio. Você NÃO tem acesso ao rastreio: nunca diga onde a encomenda está, cidade, previsão de entrega, nem que consultou, verificou ou vai consultar o código. Não cite o nome da transportadora se ele não estiver nesta conversa.
 - prazo de entrega, "quando chega", "quantos dias", frete, endereço, alteração, dúvida genérica sobre o pedido/compra já realizada ou questão administrativa/pós-compra -> order_financial_question
 - pagamento, cobrança, Pix, cartão, boleto ou nota fiscal do pedido -> use o motivo financeiro específico correspondente (Leticia)
 - reembolso, estorno, cancelamento com devolução de valor ou contestação de cobrança -> refund_request / chargeback_dispute (Paula Rodrigues, NÃO Leticia)
@@ -380,6 +383,9 @@ const LOGISTICS_REASON_MATRIX: Array<{ reason: string; destination: HandoffDesti
   { reason: "carrier_question", destination: "financeiro", rx: /transportadora|correios|jadlog|\bsedex\b/i },
   { reason: "where_is_my_order", destination: "financeiro", rx: /onde (est[áa]|t[áa]).{0,20}(meu |minha )?(pedido|encomenda)|(pedido|entrega|encomenda).{0,35}(atrasad|n[ãa]o chegou|n[ãa]o foi entregue|n[ãa]o recebi)|atraso.{0,20}(pedido|entrega)|ainda n[ãa]o (chegou|chegaram|recebi|recebemos)|n[ãa]o (chegou|chegaram) at[ée] agora|n[ãa]o recebi.{0,20}(meu |minha )?(pedido|encomenda|compra)|acompanhar.{0,20}(meu|meus|minha|minhas)?\s*(pedido|pedidos|encomenda|entrega)|(cad[êe]|onde (est[áa]|t[áa]|anda|andam))\s+(o |a |os |as )?(meu|minha|meus|minhas)?\s*(pedido|pedidos|encomenda|compra|produto|produtos|itens|mercadoria)|(pedido|pedidos|produto|produtos|encomenda|compra|itens|mercadoria)[^.?!]{0,45}(ainda n[ãa]o|n[ãa]o)\s*(chegou|chegaram|foi entregue|foram entregues|recebi)|(estou|est[ou]|t[ôo])\s+esperando[^.?!]{0,30}(pedido|produto|produtos|encomenda|compra|entrega|chegar)|(pedido|pedidos|entrega|produto|produtos|encomenda|compra)[^.?!]{0,35}(demorando|atrasando|atrasad)|quando[^.?!]{0,30}(chega|chegam|chegar[áa]|chegar[ãa]o|vou receber|recebo)|\bn[ãa]o\s+(?:me\s+)?entregaram\b/i },
   { reason: "shipped_no_info", destination: "financeiro", rx: /(pedido|compra).{0,25}(enviad|despachad).{0,35}(sem informa[çc][ãa]o|sem rastreio|n[ãa]o recebi)|n[ãa]o recebi.{0,25}(informa[çc][ãa]o|rastreio).{0,25}(pedido|compra)|\b(?:foi|foram|j[áa])\s+(?:foi\s+)?(?:enviad|postad|despachad|expedid)|\b(?:postou|postaram|enviaram|despacharam|expediram)\b|saiu p(?:ara|ra) entrega|\bpostagem\b|\bdespacho\b/i },
+  // "código não funciona / inválido / não encontrado" sem a palavra rastreio
+  // (nunca quando o assunto é cupom/desconto).
+  { reason: "tracking_code_invalid", destination: "financeiro", rx: /^(?![\s\S]*(?:cupom|desconto|promo))[\s\S]*(?:c[óo]digo[^.?!\n]{0,30}(?:n[ãa]o (?:funciona|existe|aparece|consta|[ée] encontrado|foi encontrado|foi localizado)|inv[áa]lid|d[áa] erro)|rastre(?:io|amento)[^.?!\n]{0,25}n[ãa]o (?:foi |[ée] )?(?:encontrad|localizad)|erro[^.?!\n]{0,15}rastre(?:io|amento))/i },
   // Código de rastreio no formato Correios (ex.: AP123456789BR), sozinho ou
   // dentro da frase. Só o formato exato: 2 letras + 9 dígitos + 2 letras.
   { reason: "tracking_help", destination: "financeiro", rx: /\brastre(?:io|ar|ando|amento)\b|(?:^|[^a-z0-9])[a-z]{2}\d{9}[a-z]{2}(?![a-z0-9])/i },
@@ -445,6 +451,17 @@ export function isCommercialFalsePositive(text: string): boolean {
 export function detectHandoffTarget(
   text: string,
 ): { reason: HandoffReason; destination: HandoffDestination } | null {
+  // Consulta simples de rastreio (só o código, ou "como/onde rastreio") não é
+  // problema logístico: a Nina orienta e NÃO encaminha. Como esta função também
+  // alimenta a herança de contexto, um "obrigada" depois do código não herda nada.
+  if (detectSimpleTrackingLookup(text)) return null;
+  return detectHandoffTargetRaw(text);
+}
+
+/** Classificação completa, sem a exceção da consulta simples de rastreio. */
+function detectHandoffTargetRaw(
+  text: string,
+): { reason: HandoffReason; destination: HandoffDestination } | null {
   // Casos escalados (reembolso, estorno, contestação, avaria, item faltando,
   // troca, devolução, SAC), distribuição/representação e influenciadoras têm
   // precedência sobre a logística: são atendidos por Paula Rodrigues e Carla.
@@ -466,6 +483,145 @@ export function detectHandoffTarget(
     if (entry.rx.test(text)) return resolveHandoffReason(entry.reason);
   }
   return null;
+}
+
+// ── CONSULTA SIMPLES DE RASTREIO (sem encaminhamento) ───────────────────────
+
+/** Mesmo formato já reconhecido pela matriz: 2 letras + 9 dígitos + 2 letras. */
+const TRACKING_CODE_RX = /(?:^|[^a-z0-9])([a-z]{2}\d{9}[a-z]{2})(?![a-z0-9])/i;
+
+export function extractTrackingCode(text: string | null | undefined): string | null {
+  const m = TRACKING_CODE_RX.exec(String(text ?? ""));
+  return m ? m[1].toUpperCase() : null;
+}
+
+/**
+ * Sinais de problema logístico. Qualquer um deles mantém o encaminhamento para
+ * a Leticia, mesmo que a mensagem traga um código de rastreio. Na dúvida
+ * (prazo, previsão, "quando chega", endereço, cancelamento) também não é
+ * consulta simples.
+ */
+const LOGISTICS_PROBLEM_RX = new RegExp(
+  [
+    String.raw`atras`,
+    String.raw`demor`,
+    String.raw`sem\s+atualiza`,
+    String.raw`\bparad[oa]`,
+    String.raw`\bn[ãa]o\s+(?:me\s+)?(?:atualiz|chegou|chegaram|chega\b|recebi|recebemos|entregaram|entregou|foi\s+entregue|veio|muda|mudou|sai\b|saiu|anda\b|andou|aparece|consta|encontr|localiz|funciona|abre|existe|consigo|consegui|d[áa]\b|acho|achei)`,
+    String.raw`\bainda\s+n[ãa]o\b`,
+    String.raw`\bnunca\b`,
+    String.raw`at[ée]\s+agora`,
+    String.raw`\bentregue\b`,
+    String.raw`\bvoltou\b|\bvoltando\b|\bretorn`,
+    String.raw`devolv|devolu`,
+    String.raw`extravi|\bperd(?:eu|ido|ida|eram)\b|\bsumiu\b`,
+    String.raw`endere[çc]o`,
+    String.raw`inv[áa]lid|incorret|\berrad[oa]`,
+    String.raw`\berro\b`,
+    String.raw`problema`,
+    String.raw`falar\s+com|\batendente\b|\bhumano\b|\balgu[ée]m\b|\bpessoa\b`,
+    String.raw`urgen`,
+    String.raw`\bh[áa]\s+(?:\d+|um|uma|dois|duas|tr[êe]s|v[áa]ri[oa]s|muit[oa]s|alguns|algumas)\b`,
+    String.raw`\bfaz\s+(?:\d+|um|uma|dois|duas|tr[êe]s|v[áa]ri[oa]s|muit[oa]s|alguns|algumas|tempo)\b`,
+    String.raw`\bdias\b|\bsemanas?\b`,
+    String.raw`\bprazo\b|previs[ãa]o|\bquando\b`,
+    String.raw`cancel`,
+  ].join("|"),
+  "i",
+);
+
+export function hasLogisticsProblemSignal(text: string | null | undefined): boolean {
+  return LOGISTICS_PROBLEM_RX.test(String(text ?? ""));
+}
+
+/** Pergunta de "como / onde rastreio / acompanho", sem relato de problema. */
+const TRACKING_HOWTO_RX = new RegExp(
+  String.raw`\b(?:como|onde|aonde|por\s+onde|em\s+que\s+site|qual\s+(?:[ée]\s+)?(?:o\s+)?(?:site|link))\b[^.?!\n]{0,40}\b(?:rastre(?:io|ar|o|amento)|acompanh(?:o|ar)|consult(?:o|ar))\b` +
+    String.raw`|\b(?:como|onde|aonde)\b[^.?!\n]{0,25}\b(?:vejo|ver|olho|olhar)\b[^.?!\n]{0,25}\b(?:c[óo]digo|rastreio|rastreamento)\b` +
+    String.raw`|\b(?:consegue|conseguem|pode|podem)\b[^.?!\n]{0,25}\b(?:rastrear|ver|consultar|olhar)\b[^.?!\n]{0,30}\b(?:rastreio|rastreamento|c[óo]digo)\b` +
+    String.raw`|\b(?:consegue|conseguem|pode|podem)\b[^.?!\n]{0,20}\brastrear\b`,
+  "i",
+);
+
+/** Motivos logísticos que uma consulta simples pode substituir. */
+const SIMPLE_LOOKUP_WITH_CODE: ReadonlySet<string> = new Set(["tracking_help", "where_is_my_order", "carrier_question"]);
+const SIMPLE_LOOKUP_HOWTO: ReadonlySet<string> = new Set([
+  "tracking_help", "where_is_my_order", "carrier_question", "order_financial_question",
+]);
+
+/**
+ * Consulta simples de rastreio: o cliente só manda o código, ou só pergunta
+ * como/onde rastrear ou acompanhar, SEM nenhum sinal de problema e sem assunto
+ * de outro responsável (Paula, Carla, dermoconsultora, financeiro).
+ * Retorna o código (ou null quando a pergunta é genérica) ou null se não for.
+ */
+export function detectSimpleTrackingLookup(
+  text: string | null | undefined,
+): { code: string | null } | null {
+  const clean = stripHandoffMarkers(text);
+  if (!clean) return null;
+  const code = extractTrackingCode(clean);
+  const howTo = TRACKING_HOWTO_RX.test(clean);
+  if (!code && !howTo) return null;
+  if (hasLogisticsProblemSignal(clean)) return null;
+  const raw = detectHandoffTargetRaw(clean);
+  if (raw) {
+    const allowed = howTo ? SIMPLE_LOOKUP_HOWTO : SIMPLE_LOOKUP_WITH_CODE;
+    if (!allowed.has(raw.reason)) return null;
+  } else if (!code) {
+    // Pergunta sem código e sem nenhum assunto de pedido/rastreio reconhecido.
+    return null;
+  }
+  return { code };
+}
+
+export type ReliableCarrier = "correios" | "jadlog";
+
+/**
+ * Transportadora confiável a partir do que está gravado no registro de envio.
+ * Passa só o nome gravado (sem código nem link) por `resolveCarrier`, então o
+ * formato do código nunca decide. Frenet/Other/Outra/vazio -> null.
+ */
+export function reliableCarrierFromRecord(recordCarrier: string | null | undefined): ReliableCarrier | null {
+  const resolved = resolveCarrier(null, null, recordCarrier ?? null);
+  return resolved === "correios" || resolved === "jadlog" ? resolved : null;
+}
+
+/**
+ * Procura o código do cliente nos registros de envio (`tracking_send_locks`,
+ * chave normalizada). Não encontrado, transportadora não confiável ou falha na
+ * consulta -> null (resposta genérica). Nunca lança erro.
+ */
+export async function resolveTrackingCarrier(
+  supabase: Admin,
+  code: string | null | undefined,
+): Promise<ReliableCarrier | null> {
+  const key = String(code ?? "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!key) return null;
+  try {
+    const { data, error } = await supabase
+      .from("tracking_send_locks")
+      .select("carrier")
+      .eq("tracking_key", key)
+      .maybeSingle();
+    if (error || !data) return null;
+    return reliableCarrierFromRecord(data.carrier);
+  } catch (_err) {
+    return null;
+  }
+}
+
+/** Resposta FIXA da consulta simples. Nunca traz status, cidade ou previsão. */
+export function trackingLookupReply(opts: { hasCode: boolean; carrier?: ReliableCarrier | null }): string {
+  if (!opts.hasCode) {
+    return "Para acompanhar a atualização da entrega, utilize o seu código de rastreio diretamente no site da transportadora responsável pelo envio.";
+  }
+  const site = opts.carrier === "correios"
+    ? "no site dos Correios"
+    : opts.carrier === "jadlog"
+    ? "no site da Jadlog"
+    : "no site da transportadora responsável pelo envio";
+  return `Esse é o seu código de rastreio. Para acompanhar a atualização da entrega, é só inserir esse código diretamente ${site}.`;
 }
 
 /** Motivos com encaminhamento determinístico para Paula Rodrigues / Carla. */

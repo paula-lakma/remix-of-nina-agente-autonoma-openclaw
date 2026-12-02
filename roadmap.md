@@ -42,3 +42,4 @@
 - [x] Campanhas: bloqueio de opt-out no servidor (broadcast-processor)
 - [ ] Proteger send-meta-message contra chamadas diretas (aguarda aprovação)
 - [x] Vânia: confirmação/promessa de dermoconsultora dispara encaminhamento + envio manual do Chat pelo servidor + reparo único da conversa
+- [x] Nina: consulta simples de rastreio recebe orientação fixa, sem encaminhar para a Letícia (problemas logísticos continuam com ela)

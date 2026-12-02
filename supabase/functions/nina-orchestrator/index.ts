@@ -9,6 +9,9 @@ import {
 import {
   applyResolvedHandoff,
   detectHandoffTargetFromHistory,
+  detectSimpleTrackingLookup,
+  resolveTrackingCarrier,
+  trackingLookupReply,
   isLeticiaPromise,
   isDermoPromise,
   isDermoOfferConfirmed,
@@ -514,6 +517,39 @@ async function processQueueItem(
         ? `[Atendente humano] ${msg.content || '[media]'}`
         : (msg.content || '[media]'),
     }));
+
+  // Consulta simples de rastreio (só o código, ou "como/onde rastreio", sem
+  // sinal de problema): resposta FIXA, antes do encaminhamento e antes da IA.
+  // Não pausa a Nina, não concede acesso à Leticia e não cria handoff.
+  const simpleLookup = detectSimpleTrackingLookup(message.content ?? "");
+  if (simpleLookup) {
+    const carrier = simpleLookup.code
+      ? await resolveTrackingCarrier(supabase, simpleLookup.code)
+      : null;
+    const { error: lookupQueueError } = await supabase.from("send_queue").insert({
+      conversation_id: conversation.id,
+      contact_id: conversation.contact_id,
+      message_type: "text",
+      from_type: "nina",
+      content: trackingLookupReply({ hasCode: !!simpleLookup.code, carrier }),
+      status: "pending",
+      priority: 2,
+      metadata: {
+        source: "tracking_simple_lookup",
+        response_to_message_id: message.id,
+        carrier: carrier ?? "unknown",
+      },
+    });
+    if (lookupQueueError) throw lookupQueueError;
+    await supabase.from("messages").update({ processed_by_nina: true }).eq("id", message.id);
+    fetch(`${supabaseUrl}/functions/v1/whatsapp-sender`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": `Bearer ${supabaseServiceKey}` },
+      body: JSON.stringify({ triggered_by: "nina-orchestrator-tracking-lookup" }),
+    }).catch((err) => console.error("[Nina] tracking lookup sender trigger error:", err));
+    console.log(`[Nina] Consulta simples de rastreio respondida (transportadora: ${carrier ?? "desconhecida"})`);
+    return;
+  }
 
   // A intenção operacional do cliente é decidida antes do provedor de IA. Para
   // financeiro/pedido/expedição/entrega/rastreio não dependemos de marcador nem

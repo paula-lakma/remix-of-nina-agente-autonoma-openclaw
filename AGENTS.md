@@ -17,3 +17,4 @@
 - Dermo routing: normal = all active dermoconsultoras, equal weight (least load, oldest last handoff); sensitive = senior by team_member_id, else normal. Ex-staff disabled+banned, never deleted. Why: fair.
 - Envio manual do Chat completo só por `chat-send` (fila criada no servidor, falha marca `failed`, idempotente por `metadata.client_request_id`). Why: `send_queue` só do servidor.
 - Confirmação curta após oferta de dermo, ou promessa inequívoca da Nina, aplica o handoff dermo antes do envio. Why: promessa nunca sem responsável.
+- Simple tracking lookup (`detectSimpleTrackingLookup`: code or how-to, no problem signal) gets a fixed reply before handoff/AI; carrier only from `tracking_send_locks`. Why: Nina has no carrier access.

@@ -170,7 +170,6 @@ describe("logística pós-compra tem precedência", () => {
   const logistica: Array<[string, string]> = [
     ["Foi enviado hoje?", "shipped_no_info"],
     ["É que paguei pelo frete que chegaria em quatro dias", "order_financial_question"],
-    ["Como faço pra acompanhar meus pedidos", "where_is_my_order"],
     ["quantos dias ainda", "order_financial_question"],
     ["Qual o prazo de entrega?", "order_financial_question"],
     ["Quando chega?", "where_is_my_order"],
@@ -178,6 +177,10 @@ describe("logística pós-compra tem precedência", () => {
     ["Meu pedido ainda não chegou", "where_is_my_order"],
     ["Qual seria a transportadora?", "carrier_question"],
   ];
+
+it("pergunta de como acompanhar o pedido é consulta simples, sem encaminhamento", () => {
+    expect(detectHandoffTarget("Como faço pra acompanhar meus pedidos")).toBeNull();
+  });
 
   it.each(logistica)("classifica %s como %s para Letícia", (text, reason) => {
     expect(detectHandoffTarget(text)).toEqual({ reason, destination: "financeiro" });
